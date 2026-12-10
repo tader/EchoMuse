@@ -63,6 +63,10 @@ The session now starts where your wake word ended, and an Echo that loses its wa
 
 @danielhernik (#1281), @forming (#1120), @Seyamalam (#1209).
 
+## 2.28.0-ea.900 (Early Access)
+
+Fork test release for wake word verification. The Home Assistant app pulls the controller image published by tader/EchoMuse.
+
 ## 2.28.0-ea.5 (Early Access)
 
 The fleet page now says which Echoes a fleet change will not reach, and Roll back asks before it acts. Pair with firmware v2.20.0-ea.4 and emOS emos-v0.12-ea.3, which this controller offers. Neither has changed since 2.28.0-ea.4.
