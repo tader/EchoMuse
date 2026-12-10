@@ -16,11 +16,13 @@ SPEECH = harness.tone(1.2, harness.MIC_RATE, hz=200)
 
 
 @contextlib.asynccontextmanager
-async def room(ctl, *, with_ha: bool = True):
+async def room(ctl, *, with_ha: bool = True, wake_audio: bool = False):
     """An Echo connected to the controller, and HA linked to its satellite."""
     tts = TtsServer()
     await tts.start()
     echo = FakeEcho(ctl)
+    if wake_audio:
+        echo.capabilities.append("wake_audio")
     await echo.connect()
     assert "listen_session" in echo.features, "private listening not negotiated"
     port = await wait_for(lambda: ctl.esphome_port(echo.device_id), 10,
@@ -289,4 +291,48 @@ def test_a_reply_home_assistant_cannot_serve_ends_the_turn_and_the_next_one_work
             await wait_for(lambda: echo.voice_eos >= 1, 20, "the second reply")
             assert bytes(echo.voice)[:len(reply_pcm)] == reply_pcm
             assert (await _turn_row(ctl, echo, 2))["outcome"] == "ok"
+    scenario(body)
+
+
+def test_wake_verification_negotiates_and_preserves_the_session(scenario):
+    """Real API connection, observing new fields even with an older client schema."""
+    async def body(ctl):
+        from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest, VoiceAssistantRequest
+        from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+        # Unknown wire fields survive parsing by older protobuf clients. Decode
+        # them with an isolated descriptor, without replacing the real client.
+        desc = descriptor_pb2.FileDescriptorProto(name="verification_observer.proto", syntax="proto3")
+        msg = desc.message_type.add(name="Verification")
+        for name, number, kind in (("wake_word_id", 6, 9), ("wake_word_audio_bytes", 7, 13),
+                                   ("wake_word_probability", 8, 2),
+                                   ("wake_word_probability_cutoff", 9, 2)):
+            msg.field.add(name=name, number=number, type=kind, label=1)
+        pool = descriptor_pool.DescriptorPool()
+        pool.Add(desc)
+        observer = message_factory.GetMessageClass(pool.FindMessageTypeByName("Verification"))
+        async with room(ctl, wake_audio=True) as (echo, ha, tts):
+            assert ha.device_info.voice_assistant_feature_flags & 128
+            connection = ha.client._connection
+            starts = []
+            connection.add_message_callback(
+                lambda m: starts.append(observer.FromString(m.SerializeToString())) if m.start else None,
+                (VoiceAssistantRequest,))
+            connection.send_message(SubscribeVoiceAssistantRequest(subscribe=True, flags=12))
+            await wait_for(lambda: any(m.get("ms") == 1500 for m in echo.sent("listen_preroll")),
+                           5, "verification pre-roll")
+            _, url = _reply(tts)
+            ha.pipeline = lambda h: h.answer("weather", "Sunny.", url, hear_s=2.2)
+            audio = bytes(2560 * 8) + SPEECH
+            await echo.wake(audio, preroll=True, leadMs=1520)
+            await wait_for(lambda: len(ha.audio) >= len(audio), 10, "all verification audio")
+            assert bytes(ha.audio)[:len(audio)] == audio
+            assert starts[0].wake_word_audio_bytes == 48640
+            assert starts[0].wake_word_id
+            assert abs(starts[0].wake_word_probability - .9) < 1e-6
+            assert starts[0].wake_word_probability_cutoff == .5
+            await wait_for(lambda: echo.voice_eos >= 1, 20, "reply")
+            connection.send_message(SubscribeVoiceAssistantRequest(subscribe=True, flags=4))
+            await wait_for(lambda: echo.sent("listen_preroll")[-1].get("ms") == 0,
+                           5, "verification disabled")
     scenario(body)

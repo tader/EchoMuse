@@ -193,6 +193,18 @@ Barge-ins use the same path, dated from their first crossing frame as below.
 Echo, only on a wake.** Keeping the ring locally sends nothing by itself.
 Older controllers and a request of 0 retain the wake-end behavior.
 
+The controller advertises verification to Home Assistant only when the Echo
+reports local listening and capability `wake_audio`. HA requests it through its
+subscription; unsubscribing or disconnecting resets pre-roll to 0. For a wake
+with `preroll:true` and positive `leadMs`, the controller forwards the session
+from its first byte, bypassing its speech gate and ASR denoiser. HA receives
+`leadMs * 32` as the wake audio boundary and owns verification. Button, follow-up
+and announcement-started turns keep their existing audio path. The wake word
+may trigger the controller's RMS speech check; its fallback endpoint waits
+2.5 seconds after first speech, and its no-speech timeout waits 5 seconds after
+first audio. Both allow HA's verdict window of up to 2 seconds. A successful
+verification event records HA's `wake_word_audio_ms` boundary on the turn trace.
+
 With pre-roll off, the session starts **where the wake word ended**: the
 Echo matches the ring's audio against marked takes of the wake word, carried
 inside the model file, and takes the median of where their ends land
