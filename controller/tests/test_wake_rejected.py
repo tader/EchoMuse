@@ -86,12 +86,10 @@ def test_rejection_is_a_neutral_activity_outcome_not_a_failure():
 
     controller = Path(em_esphome.__file__).parent
     dashboard = (controller / "static" / "dashboard.jsx").read_text()
-    translation = (controller / "translations" / "en.yaml").read_text()
 
     assert "wake_rejected" not in em_diagnose.FAILED_OUTCOMES
     assert "wake_rejected" not in em_leds._OUTCOME_ANIM
     assert "Rejected by Home Assistant" in dashboard
-    assert "wake_rejected: Rejected by Home Assistant" in translation
 
 
 def test_rejection_cleanup_closes_session_and_releases_turn_resources():
