@@ -104,3 +104,7 @@ configuration:
       silent — no audio and no error, which looks like a deaf Echo. Above
       120 is not accepted, because the ring stops showing that the Echo is
       working at 135 seconds.
+
+dashboard:
+  turn_outcomes:
+    wake_rejected: Rejected by Home Assistant

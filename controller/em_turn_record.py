@@ -58,7 +58,7 @@ class TurnTrace:
     ha_think_ms:      int   = -1
     tts_gen_ms:       int   = -1
     fetch_ms:         int   = -1
-    outcome:          str   = ""      # "ok", "no_speech", "cancelled", "barged", "tts_error", "timeout"
+    outcome:          str   = ""      # "ok", "wake_rejected", "no_speech", "cancelled", "barged", "tts_error", "timeout"
     # Wake detection detail (model, score, threshold, noise_floor) popped
     # from device.last_wake at turn start — None for button/continuation
     # turns. Persisted with the turn for threshold tuning and model A/Bs.
