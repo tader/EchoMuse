@@ -17,9 +17,9 @@ name: "EchoMuse (Early Access)"
 # derives from the controller-v* tag (controller-v2.18.0 -> 2.18.0). Bump
 # both together: Supervisor pulls `image:version`, so a version with no
 # matching tag on GHCR fails to install.
-version: "2.28.0-ea.5"
-# Pull the published multi-arch image rather than building on the user's
-# machine. Without this Supervisor builds from this directory's Dockerfile,
+version: "2.28.0-ea.900"
+# Pull this fork's published multi-arch image rather than building locally.
+# Without this Supervisor builds from this directory's Dockerfile,
 # which downloads a few hundred MB on whatever the user runs Home Assistant
 # on and cannot pass the EM_CONTROLLER_VERSION build arg — so the controller
 # reports "dev" and the update notice goes quiet. controller-release.yml
@@ -33,10 +33,10 @@ version: "2.28.0-ea.5"
 # add-on changes before they reach main (Supervisor clones the default
 # branch), and "it compiles onnxruntime" made that loop look far more
 # expensive than it is. tools/make_dev_addon.sh packages one.
-image: "ghcr.io/wilbowes/echomuse-controller"
+image: "ghcr.io/tader/echomuse-controller"
 slug: "controller-ea"
 description: "Early Access build of the EchoMuse controller — the next release, before it is general. Install this INSTEAD of the stable add-on, not alongside it: both use host networking and the same ports. Add-ons do not share storage, so switching channels starts with an empty database and a new certificate authority, and existing devices will not connect until the stable add-on's /data is copied across."
-url: "https://github.com/wilbowes/EchoMuse"
+url: "https://github.com/tader/EchoMuse"
 init: false
 arch:
   - aarch64
