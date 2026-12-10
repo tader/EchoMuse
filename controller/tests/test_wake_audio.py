@@ -79,7 +79,7 @@ def test_request_fields_only_for_verifiable_session_wakes(missing):
                               wake_word_probability=.91, wake_word_probability_cutoff=.5)
 
 
-def test_verification_stream_preserves_all_held_frames_without_gate_or_ns(monkeypatch):
+def test_verification_stream_preserves_all_held_frames_with_gate(monkeypatch):
     async def run():
         sat = satellite()
         sat._wake_audio_turn = True
@@ -90,16 +90,79 @@ def test_verification_stream_preserves_all_held_frames_without_gate_or_ns(monkey
                               cancel_event=asyncio.Event(), ns_asr=True,
                               noise_floor=.003, beam_lock=AsyncMock())
         router = em_listen.SessionRouter()
-        frames = [bytes([i, 0]) * 1280 for i in range(38)]
+        frames = [(1000 + i).to_bytes(2, "little") * 1280 for i in range(38)]
         for i, frame in enumerate(frames):
             router.frame(7, frame, 1.0)
         for frame in router.open(7, 1.1): dev.voice_queue.put_nowait(frame)
         dev.voice_queue.put_nowait(esphome.VAD_SENTINEL_END)
-        monkeypatch.setattr(em_speechgate, "new_turn", Mock(side_effect=AssertionError("gate")))
-        monkeypatch.setattr(em_ns, "StreamingDenoiser", Mock(side_effect=AssertionError("ns")))
+        # Open after 1.52s: beyond the ordinary gate's release lead. Until
+        # then no audio may escape; opening must release the session's start.
+        scored = []
+        def prob(frame):
+            scored.append(frame)
+            if len(scored) <= 19:
+                assert not sent
+                return 0.03
+            return 0.9
+        new_turn = Mock(return_value=SimpleNamespace(prob=prob))
+        monkeypatch.setattr(em_speechgate, "new_turn", new_turn)
+        denoiser = Mock(side_effect=AssertionError("ns"))
+        monkeypatch.setattr(em_ns, "available", lambda: True)
+        monkeypatch.setattr(em_ns, "StreamingDenoiser", denoiser)
         await sat._stream_mic_audio(dev, preroll_discard=0)
         audio = b"".join(m.data for m in sent if isinstance(m, pb.VoiceAssistantAudio))
+        new_turn.assert_called_once_with()
+        denoiser.assert_not_called()
+        assert scored == frames
+        assert audio.startswith(frames[0])
         assert audio == b"".join(frames)
+        assert dev.beam_lock.await_count == 2  # early lock, then gate opens
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("discard", [0, 2, -1])
+def test_request_with_discard_falls_back_to_unverified_stream(monkeypatch, caplog, discard):
+    async def run():
+        sat = satellite()
+        sat.wake_word_audio_wanted = True
+        sat.oww_model_info = SimpleNamespace(name="Hey Jarvis")
+        sat._transport = SimpleNamespace(is_closing=lambda: False)
+        sent = []
+        def send(message):
+            sent.append(message)
+            if isinstance(message, pb.VoiceAssistantRequest):
+                sat._tts_event.set()
+        sat._send_one = send
+        frames = [bytes([i + 1, 0]) * 1280 for i in range(5)]
+        dev = SimpleNamespace(listen_session=7, voice_queue=asyncio.Queue(),
+                              cancel_event=asyncio.Event(), noise_floor=.003,
+                              beam_lock=AsyncMock(), turn_history=[], device_id="test")
+        for frame in frames:
+            dev.voice_queue.put_nowait(frame)
+        dev.voice_queue.put_nowait(esphome.VAD_SENTINEL_END)
+        trace = em_turn_record.TurnTrace(trigger="wakeword-dev(.91)",
+            wake_info=dict(preroll=True, leadMs=1520, score=.91, threshold=.5))
+        monkeypatch.setattr(em_speechgate, "new_turn", lambda: None)
+        monkeypatch.setattr(em_turn_record, "persist_turn", AsyncMock())
+        monkeypatch.setattr(esphome.em_events, "push", AsyncMock())
+        await sat.run_esphome_voice_turn(dev, AsyncMock(), AsyncMock(), trace=trace,
+                                       preroll_discard=discard, wake_word_phrase="Original phrase")
+        request = next(m for m in sent if isinstance(m, pb.VoiceAssistantRequest))
+        assert sat._wake_audio_turn == (discard == 0)
+        if discard:
+            assert request.wake_word_id == ""
+            assert request.wake_word_audio_bytes == 0
+            assert request.wake_word_probability == 0
+            assert request.wake_word_probability_cutoff == 0
+            assert request.wake_word_phrase == "Original phrase"
+            assert "sending unverified turn" in caplog.text
+        else:
+            assert request.wake_word_id == "hey_jarvis"
+            assert request.wake_word_audio_bytes == 48640
+            assert request.wake_word_phrase == "Hey Jarvis"
+            assert "sending unverified turn" not in caplog.text
+        audio = b"".join(m.data for m in sent if isinstance(m, pb.VoiceAssistantAudio))
+        assert audio == b"".join(frames[max(0, discard):])
     asyncio.run(run())
 
 

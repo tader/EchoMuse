@@ -1403,9 +1403,13 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # run within milliseconds. Every turn worked, and the one flow that
             # asks the device to prove it heard a wake word could never finish.
             verification = self._wake_audio_request_fields(device, trace, wake_word_phrase)
+            if verification and preroll_discard != 0:
+                log.warning(
+                    f"[{self._log_name}] Preroll discard is {preroll_discard}; "
+                    "sending unverified turn because the session first byte would be lost"
+                )
+                verification = {}
             self._wake_audio_turn = bool(verification)
-            if verification:
-                assert preroll_discard == 0, "verification must start at the session first byte"
             self._send_one(api_pb2.VoiceAssistantRequest(
                 **verification,
                 start=True,
@@ -1754,6 +1758,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # Fail-open: missing models or a mid-turn error fall back to raw
         # audio with a warning, never a dead turn.
         denoiser = None
+        # DTLN delays samples by 24ms and buffers partial hops; verification
+        # requires the original session boundary, so only those turns bypass NS.
         if getattr(device, "ns_asr", False) and not self._wake_audio_turn:
             if em_ns.available():
                 try:
@@ -1828,10 +1834,11 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # open, speech_seen comes from the gate rather than the RMS check,
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
-        # Verification owns the complete session audio, including quiet lead.
-        # Bypass transforms and gating so its byte boundary remains exact.
-        vad = None if self._wake_audio_turn else em_speechgate.new_turn()
-        gate = em_speechgate.SpeechGate() if vad is not None else None
+        vad = em_speechgate.new_turn()
+        # Verification must release the complete held session, including quiet
+        # lead, rather than trimming it when speech opens the gate.
+        gate = (em_speechgate.SpeechGate(release_lead_s=em_speechgate.MAX_HOLD_S)
+                if self._wake_audio_turn else em_speechgate.SpeechGate()) if vad is not None else None
         # Whether the early beam lock in the gate branch below has fired
         # this turn: at most one per turn, however many frames clear the
         # room's noise floor while the gate is still holding.
