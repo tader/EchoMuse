@@ -575,8 +575,8 @@ const staticHealthyDuration = 30 * time.Second
 // still end up back here.
 func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInfo, data *DataClient) (bool, error) {
 	var connectedAt time.Time
-	c.setListenFeatures(data, nil)
-	defer c.setListenFeatures(data, nil)
+	resetListenPreroll(data)
+	defer resetListenPreroll(data)
 
 	// Credentials are re-read on every dial: an approval installs them
 	// mid-run, and the very next reconnect should pick them up without a
@@ -722,7 +722,8 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		// The controller tells us what IT can do here. Recorded before conn
 		// is published, so a caller reading it can never see a stale set
 		// from the previous connection.
-		c.setListenFeatures(data, first.Features)
+		c.setFeatures(first.Features)
+		data.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
 		// ...and what time it is. Deliberately AFTER the connection exists,
 		// so nothing a connection depends on can depend on this: TLS keeps
 		// verifying against the build-time clamp, which is there precisely
@@ -1618,11 +1619,11 @@ func (c *ControlClient) setFeatures(features []string) {
 	c.featureMu.Unlock()
 }
 
-// setListenFeatures resets the memory-only request on every ack and disconnect.
-func (c *ControlClient) setListenFeatures(data *DataClient, features []string) {
+// resetListenPreroll clears connection-scoped pre-roll state without changing
+// the controller capabilities recorded by the last ack.
+func resetListenPreroll(data *DataClient) {
 	data.prerollMs.Store(0)
-	c.setFeatures(features)
-	data.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
+	data.wakeAudio.Store(false)
 }
 
 func (c *ControlClient) applyListenPreroll(data *DataClient, raw json.RawMessage) {

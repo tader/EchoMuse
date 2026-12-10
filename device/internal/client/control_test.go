@@ -63,7 +63,8 @@ func TestListenPrerollNegotiationClampAndReconnect(t *testing.T) {
 	if d.prerollMs.Load() != 0 {
 		t.Fatal("accepted without controller feature")
 	}
-	c.setListenFeatures(d, []string{FeatureWakeAudio})
+	c.setFeatures([]string{FeatureWakeAudio, FeatureListenSession, FeatureOutputChain})
+	d.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
 	for _, tc := range []struct {
 		raw  string
 		want int32
@@ -77,15 +78,28 @@ func TestListenPrerollNegotiationClampAndReconnect(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", tc.raw, got, tc.want)
 		}
 	}
-	// A new ack resets even when the new controller supports wake audio.
-	c.setListenFeatures(d, []string{FeatureWakeAudio})
+	// A reconnect resets even when the new controller supports wake audio.
+	resetListenPreroll(d)
+	c.setFeatures([]string{FeatureWakeAudio, FeatureListenSession, FeatureOutputChain})
+	d.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
 	if d.prerollMs.Load() != 0 || !d.wakeAudio.Load() {
 		t.Fatal("new ack did not reset request")
 	}
 	c.applyListenPreroll(d, []byte(`{"ms":1500}`))
-	c.setListenFeatures(d, nil) // disconnect
+	resetListenPreroll(d) // disconnect
 	if d.prerollMs.Load() != 0 || d.wakeAudio.Load() {
 		t.Fatal("disconnect kept pre-roll")
+	}
+	for _, feature := range []string{FeatureWakeAudio, FeatureListenSession, FeatureOutputChain} {
+		if !c.HasFeature(feature) {
+			t.Fatalf("disconnect cleared controller feature %s", feature)
+		}
+	}
+	// Only the next ack replaces the controller feature set.
+	c.setFeatures(nil)
+	d.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
+	if c.HasFeature(FeatureListenSession) || c.HasFeature(FeatureOutputChain) {
+		t.Fatal("new ack kept old controller features")
 	}
 	c.applyListenPreroll(d, []byte(`{"ms":1500}`))
 	if d.prerollMs.Load() != 0 {
