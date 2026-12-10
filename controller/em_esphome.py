@@ -374,6 +374,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._run_finished      = False
         self._ha_ended_early    = False
         self._ha_never_started  = False
+        self._wake_rejected     = False
         # TTS_START / ERROR seen this turn — see _ended_without_reply.
         self._tts_started       = False
         self._pipeline_error    = False
@@ -1057,6 +1058,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 self._tts_event.set()
 
         elif event_type == ET.VOICE_ASSISTANT_RUN_END:
+            if self._wake_rejected:
+                return
+
             log.info(f"[{self._log_name}] Pipeline run ended")
 
             if not self._run_started:
@@ -1141,6 +1145,18 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._ha_vad_end.set()
             self._tts_event.set()  # unblock turn waiter
             # An early TTS fetch is still open and HA will not close it.
+            self._tts_abort.set()
+
+        elif event_type == ET.VOICE_ASSISTANT_WAKE_WORD_REJECTED:
+            log.info(
+                f"[{self._log_name}] Wake word rejected by Home Assistant: "
+                f"{data.get('reason', '')}"
+            )
+            self._wake_rejected = True
+            self._run_finished = True
+            self._continue_conversation = False
+            self._ha_vad_end.set()
+            self._tts_event.set()
             self._tts_abort.set()
 
     # ── Announcement handling ────────────────────────────────────────────
@@ -1363,6 +1379,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._run_finished          = False
         self._ha_ended_early        = False
         self._ha_never_started      = False
+        self._wake_rejected         = False
         self._tts_started           = False
         self._pipeline_error        = False
         # Takes ownership of an abort armed during the PREVIOUS turn (at the
@@ -1458,6 +1475,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 if trace: trace.outcome = why
                 return
 
+            if self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
+                return
+
             if self._ha_never_started:
                 # HA ended the run without starting a pipeline — currently
                 # only the satellite setup flow's wake-word interception.
@@ -1504,6 +1525,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 if trace: trace.outcome = why
                 return
 
+            if self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
+                return
+
             if self._tts_audio_url:
                 # HA deliberately keeps a streaming TTS response open while
                 # new utterances are synthesized. Buffering it with resp.read()
@@ -1542,6 +1567,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     async with contextlib.aclosing(_stamp_first_audio(chunks)) as stamped:
                         pcm_bytes = await post_turn_play(stamped)
                 except Exception as e:
+                    if self._wake_rejected:
+                        if trace: trace.outcome = "wake_rejected"
+                        return
                     log.error(f"[{self._log_name}] TTS audio stream failed: {e}")
                     if trace: trace.outcome = "tts_error"
                     return
@@ -1556,7 +1584,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                         lambda: self._intent_ended or self._turn_cancelled, 2.0
                     )
 
-                if self._turn_cancelled or self._turn_end_reason:
+                if self._wake_rejected:
+                    if trace: trace.outcome = "wake_rejected"
+                elif self._turn_cancelled or self._turn_end_reason:
                     # #251: cut off mid-response. This used to fall through to
                     # the finally-default "ok", so a turn cancelled during
                     # playback was indistinguishable from an answered one —
@@ -1585,6 +1615,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     if trace: trace.outcome = why
                 elif pcm_bytes:
                     if trace: trace.outcome = "ok"
+            elif self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
             elif self._answer_only and self._stt_ended:
                 # Not a fault: `ask_question` ends HA's pipeline at STT, so
                 # there was never going to be a spoken reply — the transcript
@@ -1617,7 +1649,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # Not after HA cancelled the run: nothing was played, and HA
                 # is by then waiting on AnnounceFinished for the announcement
                 # it cancelled us for, which this would answer early.
-                if not self._ha_ended_early:
+                if not self._ha_ended_early and not self._wake_rejected:
                     self._send_one(api_pb2.VoiceAssistantAnnounceFinished(success=True))
                 # The MEDIA state, not a hardcoded IDLE.
                 #

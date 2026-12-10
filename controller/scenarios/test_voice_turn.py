@@ -176,6 +176,41 @@ def test_an_error_from_home_assistant_ends_the_turn_and_the_next_one_works(scena
     scenario(body)
 
 
+def test_home_assistant_rejecting_a_wake_closes_it_without_an_error(scenario):
+    async def body(ctl):
+        async with room(ctl) as (echo, ha, tts):
+            async def rejected(h):
+                h.event("RUN_START")
+                await wait_for(lambda: len(h.audio) > 0, 5, "mic audio")
+                h.rejected_at = asyncio.get_running_loop().time()
+                h.event("WAKE_WORD_REJECTED", {
+                    "reason": "wake-word-not-verifiable",
+                })
+                h.event("RUN_END")
+
+            ha.pipeline = rejected
+            sid = await echo.wake(SPEECH)
+            await ha._run
+            await wait_for(lambda: echo.closed(sid), 2, "the rejected session to close")
+
+            assert ha.rejected_at is not None
+            assert asyncio.get_running_loop().time() - ha.rejected_at < 0.1
+            assert echo.sent("listen_close")[-1]["reason"] == "wake_rejected"
+            row = await _turn_row(ctl, echo, 1)
+            assert row["outcome"] == "wake_rejected", row
+            assert not tts.fetched and not echo.voice and echo.voice_eos == 0
+            assert len(ha.starts) == 1, "the rejected turn must not continue"
+            assert echo.closed(sid) and not echo.max_open_hit
+            assert echo.rings_off() > 0, "the LED ring must return to idle"
+            assert [m["on"] for m in echo.sent("duck")] == [True, False]
+            assert not any(
+                (m.get("anim") or {}).get("pattern") == "error_anim"
+                for m in echo.sent("led_anim")
+            )
+
+    scenario(body)
+
+
 def test_when_has_vad_never_engages_the_controller_ends_the_turn(scenario):
     """HA's VAD sometimes never engages and would run the turn to its 15 s cap
     (3.2% of wake turns, em_turnclock). The controller endpoints it itself
