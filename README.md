@@ -1,5 +1,16 @@
 # EchoMuse
 
+> [!IMPORTANT]
+> **This is a single-purpose fork of [wilbowes/EchoMuse](https://github.com/wilbowes/EchoMuse).**
+> It exists for one thing: using Home Assistant's **Voice Support** app (HA 2026.12, Labs → Next-generation voice) as a second opinion on the wake word, so false wakes get rejected. I made it for myself because I got too many false wakes.
+>
+> Upstream does not want this. They are building their own wake word verification on the Echo, which also works for custom and Forge-trained wake words. HA's verifier only covers Okay Nabu, Hey Jarvis and Hey Mycroft. See:
+> - [#1309](https://github.com/wilbowes/EchoMuse/issues/1309): advertise `WAKE_WORD_AUDIO` for HA verification (closed, not planned)
+> - [#1352](https://github.com/wilbowes/EchoMuse/pull/1352): this fork's change offered upstream (declined)
+> - Related: [#698](https://github.com/wilbowes/EchoMuse/issues/698) (controller-side verification) and [#1351](https://github.com/wilbowes/EchoMuse/issues/1351) (second-stage check for custom wake words)
+>
+> The fork's Home Assistant apps pull `ghcr.io/tader/echomuse-controller`. The tag [`working`](https://github.com/tader/EchoMuse/tree/working) is the tested state. For everything else, use upstream.
+
 **Got an old Echo Dot (2nd gen) or Echo (2nd gen) in a drawer? EchoMuse
 turns it into a private voice assistant for Home Assistant. No Amazon
 account, no Alexa, no subscription.**
