@@ -281,8 +281,11 @@ func main() {
 			// arbitration and has something to talk to, so one that cedes
 			// (or has no HA) stays silent. Costs one RTT against playing it
 			// at the crossing.
-			if dataClient.AckListen(session) {
+			ack := dataClient.AckListen(session)
+			if ack.PlayWakeCue() {
 				playWakeCue(pcmSpeaker)
+			} else if ack.Accepted {
+				log.Printf("[listen] session %d: no wake sound (verification pre-roll)", session)
 			}
 		case "listen_close":
 			// A session the controller closes before confirming a duck is a

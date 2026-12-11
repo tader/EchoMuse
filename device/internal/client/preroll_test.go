@@ -128,3 +128,43 @@ func TestPrerollStillRequiresWake(t *testing.T) {
 		}
 	}
 }
+
+func TestAckListenWakeCueUsesSessionPreroll(t *testing.T) {
+	for _, negotiated := range []bool{false, true} {
+		for _, requested := range []int32{0, 1500} {
+			d := &DataClient{listenGate: listen.New(0, 0, 0)}
+			d.listenState.Store(ListenLocal)
+			d.wakeAudio.Store(negotiated)
+			d.prerollMs.Store(requested)
+			cross := time.Now()
+			d.listenGate.Push(make([]byte, listen.FrameBytes), cross)
+			id, ok, _, preroll := d.OpenListen(cross)
+			if !ok {
+				t.Fatal("open refused")
+			}
+			wantPreroll := negotiated && requested > 0
+			// Settings can change before the ack; the session owns its mode.
+			d.prerollMs.Store(0)
+			d.wakeAudio.Store(false)
+			ack := d.AckListen(id)
+			if !ack.Accepted || ack.Preroll != wantPreroll || preroll != wantPreroll || ack.PlayWakeCue() != !wantPreroll {
+				t.Fatalf("negotiated=%v requested=%d: ack=%+v cue=%v", negotiated, requested, ack, ack.PlayWakeCue())
+			}
+			d.CloseListen(id)
+			d.wakeAudio.Store(true)
+			if !wantPreroll {
+				d.prerollMs.Store(1500)
+			}
+			next, ok, _, _ := d.OpenListen(cross)
+			if !ok {
+				t.Fatal("second open refused")
+			}
+			if stale := d.AckListen(id); stale != (listen.AckResult{}) || stale.PlayWakeCue() {
+				t.Fatalf("stale ack borrowed new session state: %+v", stale)
+			}
+			if ack := d.AckListen(next); !ack.Accepted || ack.Preroll != !wantPreroll || ack.PlayWakeCue() != wantPreroll {
+				t.Fatalf("new session ack=%+v", ack)
+			}
+		}
+	}
+}

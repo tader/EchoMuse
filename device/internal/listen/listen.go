@@ -87,6 +87,7 @@ type Gate struct {
 	session  uint32
 	openedAt time.Time
 	acked    bool
+	preroll  bool     // this session opened with verification pre-roll
 	backlog  [][]byte // ringed frames owed to the wire, sent on the next Push
 	nextID   uint32
 	floor    float64
@@ -169,7 +170,8 @@ func (g *Gate) Recent(crossAt time.Time) []byte {
 // word ended (wakeend) or WakeLead without templates, so a command run on from
 // the wake word arrives whole; the part of the first frame before the lead is
 // silenced. A lead of 0 starts at the frame after the crossing.
-// With wholeFrames true, round up to whole frames without silencing bytes.
+// With wholeFrames true, use verification pre-roll: round up to whole frames
+// without silencing bytes, and retain that fact for this session's ack.
 // actualLead reports audio before the crossing frame's end after clamping
 // and padding; it excludes any newer frames already in the ring.
 //
@@ -186,6 +188,7 @@ func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration, wholeFrames 
 		g.nextID = 1
 	}
 	g.startLocked(g.nextID, now)
+	g.preroll = wholeFrames
 	// Counted in frames back from the crossing frame, not by time: the mic
 	// reads 160ms batches, so two frames carry near-equal stamps and batches
 	// land 130-190ms apart, which moved a time-based start by a frame.
@@ -220,15 +223,26 @@ func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration, wholeFrames 
 	return g.session, true, actualLead
 }
 
+// AckResult describes only the session accepted by Ack. A stale ack returns
+// the zero value and cannot borrow the current session's pre-roll state.
+type AckResult struct {
+	Accepted bool
+	Preroll  bool
+}
+
+// PlayWakeCue reports whether an accepted wake should sound. Verification
+// pre-roll lets the user run straight into the command without a pause.
+func (a AckResult) PlayWakeCue() bool { return a.Accepted && !a.Preroll }
+
 // Ack records that the controller took the wake, stopping the ack clock.
-func (g *Gate) Ack(session uint32) bool {
+func (g *Gate) Ack(session uint32) AckResult {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.open || g.session != session {
-		return false
+		return AckResult{}
 	}
 	g.acked = true
-	return true
+	return AckResult{Accepted: true, Preroll: g.preroll}
 }
 
 // Close ends `session` if it is the open one. A close for any other id is a
