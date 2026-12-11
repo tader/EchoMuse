@@ -146,7 +146,7 @@ func TestUnacknowledgedWakeClosesOnTheDevice(t *testing.T) {
 func TestAckStopsTheAckClockButNotMaxOpen(t *testing.T) {
 	g := New(0, 3*time.Second, 10*time.Second)
 	s, _ := g.Open(at(0), at(0))
-	if !g.Ack(s) {
+	if !g.Ack(s).Accepted {
 		t.Fatal("ack refused")
 	}
 	if _, _, end := g.Push(pcm(1), t0.Add(5*time.Second)); end != nil {
@@ -166,7 +166,7 @@ func TestStaleCloseAndAckAreIgnored(t *testing.T) {
 	if s1 == s2 {
 		t.Fatal("session ids repeat")
 	}
-	if g.Close(s1) || g.Ack(s1) {
+	if g.Close(s1) || g.Ack(s1).Accepted {
 		t.Fatal("a message about a closed session touched the open one")
 	}
 	if s, open := g.IsOpen(); !open || s != s2 {
@@ -329,6 +329,39 @@ func TestOpenLeadReportsPaddingAndClamp(t *testing.T) {
 		_, _, actual := g.OpenLead(at(6), at(9), tc.lead, false)
 		if actual != tc.want {
 			t.Errorf("lead %v: got %v, want %v", tc.lead, actual, tc.want)
+		}
+	}
+}
+
+func TestAckReportsSessionPreroll(t *testing.T) {
+	for _, preroll := range []bool{false, true} {
+		g := New(0, 0, 0)
+		session, ok, _ := g.OpenLead(at(0), at(0), 1500*time.Millisecond, preroll)
+		if !ok {
+			t.Fatal("open refused")
+		}
+		ack := g.Ack(session)
+		if !ack.Accepted || ack.Preroll != preroll || ack.PlayWakeCue() != !preroll {
+			t.Fatalf("preroll=%v: ack=%+v cue=%v", preroll, ack, ack.PlayWakeCue())
+		}
+		g.Close(session)
+		if ack := g.Ack(session); ack != (AckResult{}) || ack.PlayWakeCue() {
+			t.Fatalf("closed session ack=%+v", ack)
+		}
+		// Switch modes for the next session. Neither a rejected open nor
+		// a late ack may replace or expose the new session's pre-roll.
+		next, _, _ := g.OpenLead(at(1), at(1), WakeLead, !preroll)
+		if _, ok, _ := g.OpenLead(at(1), at(1), WakeLead, preroll); ok {
+			t.Fatal("opened over an existing session")
+		}
+		if ack := g.Ack(session); ack != (AckResult{}) || ack.PlayWakeCue() {
+			t.Fatalf("stale session ack=%+v", ack)
+		}
+		if g.acked {
+			t.Fatal("stale ack stopped the new session's ack clock")
+		}
+		if ack := g.Ack(next); !ack.Accepted || ack.Preroll != !preroll || ack.PlayWakeCue() != preroll {
+			t.Fatalf("new session ack=%+v", ack)
 		}
 	}
 }

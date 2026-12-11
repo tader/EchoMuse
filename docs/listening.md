@@ -150,6 +150,11 @@ Controller → Echo, `/control`:
 | `listen_close` | `session`, `reason` | End the session. **Ignored if `session` is not the open one** |
 | `listen_preroll` | `ms` (integer, clamped to 0–1800) | Pre-roll for subsequent wakes; 0 restores wake-end behavior. Requires the controller's `wake_audio` feature; kept only in memory and reset on disconnect or a new ack. Sent after every ack and whenever the wanted value changes |
 
+For sessions opened with verification pre-roll, the Echo skips the wake sound
+on `listen_ack`. You can say “Hey Jarvis turn on the light” without pausing,
+and the sound stays out of the command audio sent to Home Assistant. Sessions
+opened without pre-roll keep their wake sound.
+
 `mic_stop` changes meaning slightly under private listening: it ends a bounded
 turn stream but never a session (those end only by id) and never the Echo's
 local listening, which is what hears a barge-in over the reply. `mic_start` with `lock_mic:true` replaces the
