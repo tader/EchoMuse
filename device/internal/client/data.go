@@ -697,8 +697,8 @@ func (d *DataClient) ListenOpen() bool {
 
 // AckListen and CloseListen apply the controller's listen_ack / listen_close.
 // Both ignore a session that is not the open one.
-func (d *DataClient) AckListen(session uint32) bool   { return d.listenGate.Ack(session) }
-func (d *DataClient) CloseListen(session uint32) bool { return d.listenGate.Close(session) }
+func (d *DataClient) AckListen(session uint32) listen.AckResult { return d.listenGate.Ack(session) }
+func (d *DataClient) CloseListen(session uint32) bool           { return d.listenGate.Close(session) }
 
 // CloseAnyListen ends whatever session is open, reporting it.
 func (d *DataClient) CloseAnyListen(r listen.Reason) {
