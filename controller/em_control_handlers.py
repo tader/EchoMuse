@@ -21,6 +21,7 @@ import em_esphome as esphome
 import em_events
 import em_health
 import em_listen
+import em_reconcile
 import em_shadow
 import em_volume
 import em_wake_claim
@@ -401,6 +402,17 @@ async def on_playback_stats(device: em_device.Device, msg: dict) -> None:
         )
 
 
+async def on_playback_started(device: em_device.Device, msg: dict) -> None:
+    """Device reports that a voice stream began playing (#203).
+
+    The device's ALSA write beginning is the only witness. Resolves the oldest
+    outstanding per-playback start waiter, so the meter ring is raised from the
+    device rather than from the first period sent, which leads the speaker by
+    the prime window.
+    """
+    device.playback_start.signal()
+
+
 async def on_oww_shadow_cross(device: em_device.Device, msg: dict) -> None:
     device_id = device.device_id
     # On-device scoring reached the wake threshold. Recorded
@@ -518,6 +530,7 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
         if after.state == em_listen.STATE_DEGRADED:
             em_dbwriter.submit(db.log_device, device_id, "warning", "device",
                           f"Wake word unavailable, button only: {after.reason}")
+            em_reconcile.on_degraded(device_id, device, after.reason)
     # #776: a wake word stored OFF, on firmware that
     # cannot stop at the crossing, opens a session on every
     # wake that the controller then closes — while Home

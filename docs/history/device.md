@@ -455,6 +455,31 @@ own files that informed it stay off the repo (Amazon's).
   2.10.7 (2026-10-17); 2.10.0-2.10.6 run 9.1.1. Drop the old names when
   supporting those stops being worth the warnings. Interop now checks the
   delay round trip on both.
+- **2026-12-13, 9.1.1 dropped: the device sends the spec's forms only (Wil).**
+  MA 2.10.16's log flagged C95 (and GA Office) "non-compliant client" on four
+  forms; the interop run found a fifth (`pair-finalize` without `pair-init`).
+  aiosendspin is at 13.1.0 (2026-12-09) and #393 (open) removes acceptance of
+  all of them, which would leave every Echo unpairable on a current MA; MA
+  2.10.0-2.10.6 (9.1.1, before 2026-10-17) is the only server that needs
+  them. Also fixed with it: `client/state` listed only `set_static_delay`, so
+  under the current spec (the state's list is the one a server reads) a strict
+  server must treat volume and mute as read-only. Interop: 13.1.0 and 10.2.1,
+  both with `allow_noncompliant_clients=False`, every scenario PASS and no
+  warning; the same harness on main's code fails with all five.
+- **2026-12-15, Opus turned to noise 15-30s into a track on 2.21.0-ea.1.**
+  Reported on an Echo Dot 3rd gen with Music Assistant 2.11.0rc10 (aiosendspin
+  14.0.0), Spotify through MA's Opus; firmware 2.20.0 played the same thing
+  cleanly. Cause: the hello change above. aiosendspin sends 9.1.1's 9-byte
+  chunk header to a client whose hello lists player `supported_commands`
+  (`_legacy_hello`, `connection.py`), so 2.20.0 got 9 bytes; the spec hello
+  gets 13. The device guessed the length for Opus from byte 9, the top byte
+  of `send_ahead` (µs), which is zero only under 2^24µs = 16.78s ahead. MA
+  sends a non-live stream up to 30s ahead, so once it got past 16.78s every
+  packet reached libopus with four header bytes in front. FLAC was safe (told
+  apart by its sync code). The interop Opus scenario never got past ~3s
+  ahead. Fix: the header is always 13 bytes; new interop scenario
+  `scenario_opus_far_ahead` sends 23.5s ahead and fails on the old parser
+  (decode error), passes on 14.0.0, 13.1.0 and 10.2.1.
 - **2026-11-10, left/right pairs survive a stereo request.** MA 2.10.9
   (`controllers/streams/audio.py`) pans a left or right player with
   `pan=stereo|c0=FL|c1=FL` when the format is stereo, so the Echo gets its own
@@ -1387,6 +1412,8 @@ enabled it and nothing happened" this removes.
   the floor halves small's fires at the low bar but leaves 16-20/h, nowhere
   near forge's ~1.6/h: it does not unlock 0.15/0.3. Tracker item 3 closed,
   no.
+
+- **2026-12-12, replies keep the pair rule whatever the thresholds (#1281).** With `owwThreshold` at or under `bargeInThreshold` the playback rules switched off, so one frame of the Echo's own reply could barge: danielhernik's office Dot 2 (both 0.25, powered speakers on the jack, 1.5–3.8 dB of AEC) cut a reply at 0.317 with nobody talking, then opened a phantom `no_speech` turn, which is audio leaving the Echo on no wake word. The fix asks two consecutive frames at `bargeInThreshold` during a reply (`replyAudible`), no one-frame rule. This RAISES the reply bar when `owwThreshold` < `bargeInThreshold` (0.20/0.25: a pair at 0.25), against the 2026-07 rule that the barge bar "never raises" (JOURNAL.md:475). Chosen anyway: it matches `em_barge.decide`, which already paired at the barge bar, so only the Echo changed; and fewer false wakes during a reply fits "smarter, not more sensitive" (Wil, 2026-11-28). The alternative, a pair at the lower of the two, would have loosened the controller too. Music alone keeps the never-raises rule. The jack-AEC cause is open on our side.
 
 ## The external audio jack
 

@@ -26,8 +26,9 @@ go test ./...                                     # host, pure-Go logic only
   It also carries `GetAudioStreamChunked` (fork #4, #1139). **Merge fork PRs
   with a merge commit, never squash**: the pinned commit must stay reachable
   from the fork's master.
-- **The compiler base (`compiler/Dockerfile`, Go 1.24.0, NDK 21.4.7075529) is
-  pinned by DIGEST and must stay so**: `release.yml` rebuilds it on every tag,
+- **The compiler base (`compiler/Dockerfile`, NDK 21.4.7075529) is pinned by
+  DIGEST and must stay so**; its Go is swapped for 1.27.5 by checksum (the
+  base's own is 1.24.0): `release.yml` rebuilds it on every tag,
   and a drifted compiler shows first as a binary the hardware refuses to run,
   unrecoverable from the dashboard. **Moving the pin needs a real device in the
   loop** — CI never exercises this image.
@@ -209,7 +210,7 @@ beam, scoring and session. They bind new work in `internal/aec`, `echoref`,
 | `internal/bindings/jack/` | `/sys/class/switch/h2w`, polled; `Watch` dispatches its STARTING state too (a boot has no edge) |
 | `internal/outchain/` | EQ → bass guard → limiter on the mix at the ALSA write, bit-exact to `testdata/gen_vectors.py`. Inactive until the ack carries `output_chain` (never runs twice). No `%` per sample: 32-bit ARM Go has no divide |
 | `internal/opus/` | libopus 1.5.2 decoder, vendored byte-identical by `vendor.sh` (sha256-pinned); one wrapper `.c` per source, NEON files `_arm.c`. Fixed point |
-| `internal/sendspin/` | Sendspin player (#89): pull scheduler (`SetMusicSource`), consulted only while `0x04` is empty. **Speaks aiosendspin 10.2.1's and 9.1.1's wire** (§6.4 of `docs/audio-states.md`); re-run `tools/sendspin_interop/run.sh` (both versions) before trusting an MA upgrade. Asks for stereo Opus, then mono FLAC, and decodes to mono; the Opus decoder is reset on `stream/clear` and closed with its stream. `internal/firewall` opens 8928 before `Start` and closes it on every stop (emOS drops inbound). `OutputClock` gates readings over 3ms off prediction |
+| `internal/sendspin/` | Sendspin player (#89): pull scheduler (`SetMusicSource`), consulted only while `0x04` is empty. **Sends only the spec's forms: MA 2.10.7+ (aiosendspin 10.x on); 9.1.1 unsupported since 2026-12-13** (§6.4 of `docs/audio-states.md`); `tools/sendspin_interop/run.sh` runs 14.0.0 and 10.2.1 by default as STRICT servers and fails on any "non-compliant client" — re-run it before trusting an MA upgrade. **The audio chunk header is always the spec's 13 bytes; never guess its length from the payload** (#1377: the old Opus guess read `send_ahead`'s top byte and broke every chunk sent ≥16.78s ahead; `scenario_opus_far_ahead` covers it). Asks for stereo Opus, then mono FLAC, and decodes to mono; the Opus decoder is reset on `stream/clear` and closed with its stream. `internal/firewall` opens 8928 before `Start` and closes it on every stop (emOS drops inbound). `OutputClock` gates readings over 3ms off prediction |
 | `internal/wifi/` | WiFi change with rollback; reload is `svc wifi disable/enable` ONLY. **SSIDs are 0–32 BYTES** (`ssid.go`): `ssid_hex`, byte compare, quoted or hex. Never in a shell command |
 | `internal/bluetooth/` | HCI passive scan over `/dev/stpbt` (Bluedroid `pm disable`d first, Android only); `emit.go` filters; the factory address is loaded every session (below) |
 | `internal/echoref/` | Aligns a loopback that is its own PCM with the mics (donut); `tools/echoref_replay` replays raw captures through it |
@@ -321,9 +322,13 @@ frames sent to the wire.
   measured in `enqueue`, and the first frame records NO gap.
 - **No WALL-CLOCK timestamps from the device**: ages, or the MONOTONIC clock.
 - **Thresholds must match**: `SetBargeThreshold` applies the lower bar while
-  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`), and never
-  raises it. `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has
-  agreed / missed / **not_comparable**.
+  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`); over
+  music alone it never raises it. **During a reply (`SetReplyAudible`) with
+  `owwThreshold` at or under `bargeInThreshold`, a crossing is two consecutive
+  frames at `bargeInThreshold` with no one-frame rule** (`shadow.barsLocked`,
+  `em_barge.decide` the same; #1281): fewer false wakes beats an easier barge.
+  `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has agreed /
+  missed / **not_comparable**.
 - Correlation (`em_shadow.ShadowTracker`) at turn-persist time: nearest crossing
   within `MATCH_WINDOW_S` (2.0s) wins and is **consumed**. `turns.dev_shadow`
   = was it scoring; `wake_counters.dev_*` = crossings with no turn.

@@ -1,5 +1,76 @@
 # Changelog
 
+## 2.29.0-ea.900 (Early Access)
+
+Updated this fork to upstream main at 12b0038, retaining Home Assistant Voice Support verification and immediate verification-audio delivery. Includes upstream playback-start reporting, wake-asset recovery, setup fixes, and Sendspin improvements.
+
+For the device-side improvements, use this fork’s firmware v2.21.0-ea.900, which preserves wake_audio support. Sendspin with that firmware requires Music Assistant 2.10.7 or later. Existing firmware can continue to use wakeword verification with this controller. No database changes since 2.28.0.
+
+Voice Support approval is still not mandatory: Home Assistant can continue after a verification timeout or unavailable verifier.
+
+## 2.29.0-ea.2 (Early Access)
+
+**Sendspin music no longer turns to noise 15–30 seconds into a track.** With firmware v2.21.0-ea.1 the Echo misread Music Assistant's Opus audio once it was sent more than about 17 seconds ahead, which Music Assistant does on most tracks (#1376). Pair with firmware v2.21.0-ea.2, which this controller offers, and emOS emos-v0.12. Nothing else has changed since 2.29.0-ea.1.
+
+**No database changes since 2.28.0.**
+
+### Fixed
+
+- **Sendspin music streamed as Opus turned to noise 15–30 seconds into a track** on firmware v2.21.0-ea.1. FLAC streams were not affected (#1376, #1377).
+
+### Known issues
+
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@breakthestatic (#1376, #1377).
+
+## 2.29.0-ea.1 (Early Access)
+
+**Sendspin now needs Music Assistant 2.10.7 or later.** With firmware v2.21.0-ea.1 the Echo sends only what the current Sendspin spec defines, so Music Assistant stops logging it as a "non-compliant client". Music Assistant 2.10.0 to 2.10.6 still expects the older forms and can no longer pair with it.
+
+The session now starts where your wake word ended, and an Echo that loses its wake word files gets them back by itself. Pair with firmware v2.21.0-ea.1, which this controller offers, and emOS emos-v0.12.
+
+**No database changes since 2.28.0.**
+
+### Improved
+
+- **The session starts where your wake word ended**, found by the Echo on every wake, instead of a fixed 260 ms before the wake word fired. In testing the end of the wake word stopped turning up in front of the command ("Auto, play…") (#1173), and it should help commands that lost their first word (#987, #1070). This works for the built-in wake words; a wake word you trained with the forge keeps the old timing for now.
+- **An Echo that cannot load its wake word files gets them reinstalled straight away** when it reports it, and starts listening again without a restart. It used to wait up to 15 minutes, and then needed a restart as well (#1355).
+- **Wake word files are written to flash before they count as installed.** A restart within about 30 s of an install could leave a file empty (#1355).
+- **Switching Sendspin off and on no longer loses the Echo from Music Assistant** until Music Assistant is restarted (#1360).
+- The speaking meter on the ring now starts when the reply starts playing on the Echo, rather than on an estimate (#1120).
+- The Echo's log says which settings each config change altered (#1334).
+- The setup wizard says "unlocked Echo" in place of amonet-biscuit, and lists the Echo 2nd gen's USB id (#1340).
+- The wizard's boot backups carry the Echo's last four characters, and restoring another Echo's backup is refused (#1345).
+- At step 7 the wizard lists only the Echo's console, and a USB claim that fails at steps 1–2 names the adb server left running from the unlock (#1346).
+
+### Fixed
+
+- **An Echo with its wake threshold at or under the barge-in bar could cut off its own replies** with nobody talking, then start an empty turn (#1281).
+- The wizard's unlock check could not read the boot loader on the recovery that amonet 1 installs (TWRP 3.2.3), so the check never ran there (#903).
+
+### Known issues
+
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@danielhernik (#1281), @forming (#1120), @Seyamalam (#1209).
+
 ## 2.28.0-ea.901 (Early Access)
 
 Wake word verification audio is now sent to Home Assistant immediately, including quiet audio. The controller no longer waits for its own speech detector before forwarding verification audio, which could cause Voice Support to time out.

@@ -1,6 +1,10 @@
 """The server half of the Sendspin interop test: aiosendspin (run.sh picks the
-version; Music Assistant 2.10 ships 10.2.1) driving the device's player
-(main.go) through every path the device claims to support.
+version; Music Assistant 2.10.7+ ships 10.x or later) driving the device's
+player (main.go) through every path the device claims to support.
+
+aiosendspin flags each form the spec has replaced with a "non-compliant
+client" warning, and plans to stop accepting them (aiosendspin #393). Any
+such warning fails the run: the device sends the spec's forms only.
 
 The sync scenarios pin the player to FLAC (main.go's -codecs default): they
 read exact sawtooth values back, which a lossy codec cannot give.
@@ -15,21 +19,20 @@ the sawtooth signal says which sample was playing.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import math
 import statistics
 import struct
 import sys
+import time
 
 from aiosendspin.audio.format import AudioFormat
 from aiosendspin.models.types import PairMethod
 from aiosendspin.noise.keys import Identity
 from aiosendspin.noise.pairing import PairingAttempt
-try:  # 10.x names it for its version-0 format, which is unchanged
-    from aiosendspin.noise.pairing_token import decode_psk_token as decode_token
-except ImportError:  # 9.1.1
-    from aiosendspin.noise.pairing_token import decode_token
+from aiosendspin.noise.pairing_token import decode_psk_token as decode_token
 from aiosendspin.noise.trust_store import InMemoryServerPairingStore
 from aiosendspin.server.server import SendspinServer
 
@@ -44,6 +47,31 @@ log = logging.getLogger("interop")
 
 class Fail(Exception):
     pass
+
+
+class NonCompliant(logging.Handler):
+    """Collects aiosendspin's "non-compliant client" warnings."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.seen: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if "non-compliant client" in msg:
+            self.seen.append(msg.split("): ", 1)[-1])
+
+
+# 13.x can refuse what it otherwise tolerates (the aiosendspin #393 future):
+# a non-compliant message is then a failed scenario, not only a warning.
+STRICT = ({"allow_noncompliant_clients": False}
+          if "allow_noncompliant_clients" in inspect.signature(SendspinServer).parameters else {})
+
+
+async def approve_unpaired(server: SendspinServer, cid: str) -> None:
+    """13.x renamed trust_unpaired (10.x) to approve_unpaired."""
+    f = getattr(server, "approve_unpaired", None) or server.trust_unpaired
+    await f(cid)
 
 
 class Client:
@@ -113,11 +141,7 @@ class Client:
 
 
 def psk_attempt(cid: str, psk: bytes) -> PairingAttempt:
-    """10.x names the client in the attempt; 9.1.1 has no such field."""
-    try:
-        return PairingAttempt(PairMethod.PAIRING_PSK, pairing_psk=psk, client_id=cid)
-    except TypeError:
-        return PairingAttempt(PairMethod.PAIRING_PSK, pairing_psk=psk)
+    return PairingAttempt(PairMethod.PAIRING_PSK, pairing_psk=psk, client_id=cid)
 
 
 def sawtooth(start: int, n: int) -> bytes:
@@ -192,7 +216,7 @@ def check_sync(periods, start_us, label: str, delay_us: int = 0) -> None:
 async def scenario_pair_and_play() -> None:
     print("== pair by token, play, volume, delay, clear, HA takes over, reconnect paired")
     store = InMemoryServerPairingStore()
-    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server",
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
                             pairing_store=store)
     client = Client("-dacppm", "-560")
     ready = await client.start("/tmp/pair.json")
@@ -258,12 +282,10 @@ async def scenario_pair_and_play() -> None:
         await until(lambda: server.get_client(cid).role("player@v1").volume == 100, 5,
                     "volume did not return to 100")
 
-        # Delay from the server: the Echo applies it and reports it back
-        # under the name this server reads (9.1.1 static_delay_ms, 10.x
-        # output_delay_ms; the Echo sends both).
+        # Delay from the server: the Echo applies it and reports it back.
         role = server.get_client(cid).role("player@v1")
-        set_delay = getattr(role, "set_output_delay", None) or role.set_static_delay
-        reported = lambda: getattr(role, "output_delay_ms", getattr(role, "static_delay_ms", None))
+        set_delay = role.set_output_delay
+        reported = lambda: role.output_delay_ms
         set_delay(120)
         await client.wait("settings", 5, lambda e: e["delayMs"] == 120)
         await until(lambda: reported() == 120, 5, f"server reads the delay as {reported()}, not 120")
@@ -317,7 +339,7 @@ async def scenario_pair_and_play() -> None:
 
 async def scenario_unpaired() -> None:
     print("== unpaired access off: an approved-but-unpaired server is refused playback")
-    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server",
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
                             pairing_store=InMemoryServerPairingStore())
     client = Client()
     ready = await client.start("/tmp/unpaired-off.json")
@@ -325,7 +347,7 @@ async def scenario_unpaired() -> None:
     try:
         server.connect_to_client(URL)
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
-        await server.trust_unpaired(cid)
+        await approve_unpaired(server, cid)
         await asyncio.sleep(2)
         if player_available(server, cid):
             raise Fail("device accepted unpaired playback with unpaired access off")
@@ -335,7 +357,7 @@ async def scenario_unpaired() -> None:
         await server.close()
 
     print("== unpaired access on: approval alone is enough")
-    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server",
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
                             pairing_store=InMemoryServerPairingStore())
     client = Client("-unpaired")
     ready = await client.start("/tmp/unpaired-on.json")
@@ -343,7 +365,7 @@ async def scenario_unpaired() -> None:
     try:
         server.connect_to_client(URL)
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
-        await server.trust_unpaired(cid)
+        await approve_unpaired(server, cid)
         await until(lambda: player_available(server, cid), 15, "approved unpaired client never available")
         # 10.x keeps a player out of a stream until its first client/state,
         # then joins it late, skipping by its lead: a stream started in that
@@ -393,7 +415,7 @@ async def live_lead(server: SendspinServer, client: Client, cid: str, seconds: f
 
 async def scenario_live_buffer() -> None:
     print("== a live source is buffered to the player's min_buffer_ms, and a raise takes effect (#1004)")
-    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server",
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
                             pairing_store=InMemoryServerPairingStore())
     client = Client("-unpaired")
     ready = await client.start("/tmp/live-buffer.json")
@@ -401,7 +423,7 @@ async def scenario_live_buffer() -> None:
     try:
         server.connect_to_client(URL)
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
-        await server.trust_unpaired(cid)
+        await approve_unpaired(server, cid)
         await until(lambda: player_available(server, cid), 15, "never available")
         base = await live_lead(server, client, cid, 8)
         print(f"   default: {base:.0f}ms buffered")
@@ -432,7 +454,7 @@ def tones(start: int, n: int, amp: float) -> bytes:
 
 async def scenario_opus() -> None:
     print("== the device's own format list: the server picks stereo Opus, the player downmixes")
-    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server",
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
                             pairing_store=InMemoryServerPairingStore())
     client = Client("-unpaired", "-codecs", "")
     ready = await client.start("/tmp/opus.json")
@@ -440,7 +462,7 @@ async def scenario_opus() -> None:
     try:
         server.connect_to_client(URL)
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
-        await server.trust_unpaired(cid)
+        await approve_unpaired(server, cid)
         await until(lambda: player_available(server, cid), 15, "never available")
         awaits = getattr(server.get_client(cid), "awaits_role_state", lambda _f: False)
         await until(lambda: not awaits("player"), 5, "server never received the player's state")
@@ -479,16 +501,77 @@ async def scenario_opus() -> None:
         await server.close()
 
 
+async def scenario_opus_far_ahead() -> None:
+    # The header's send_ahead is in µs, so its top byte (byte 9) turns
+    # non-zero 2^24µs = 16.78s ahead. Music Assistant buffers a non-live
+    # stream up to 30s ahead; the device used to read byte 9 as Opus's TOC
+    # there and play noise from ~15-30s into a track.
+    print("== Opus sent more than 16.78s ahead still decodes (send_ahead's top byte set)")
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
+                            pairing_store=InMemoryServerPairingStore())
+    client = Client("-unpaired", "-codecs", "")
+    ready = await client.start("/tmp/opus_ahead.json")
+    cid = ready["clientId"]
+    try:
+        server.connect_to_client(URL)
+        await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
+        await approve_unpaired(server, cid)
+        await until(lambda: player_available(server, cid), 15, "never available")
+        awaits = getattr(server.get_client(cid), "awaits_role_state", lambda _f: False)
+        await until(lambda: not awaits("player"), 5, "server never received the player's state")
+        amp = 32767 * 10 ** (-12 / 20)
+        st = server.get_client(cid).group.start_stream()
+        fmt = AudioFormat(sample_rate=RATE, bit_depth=16, channels=2)
+        n0 = len(client.events)
+        k = 0
+        last_us = None
+        while k < 22 * RATE:
+            st.prepare_audio(tones(k, RATE // 50, amp), fmt)
+            last_us = await st.commit_audio()
+            k += RATE // 50
+            await st.sleep_to_limit_buffer(25_000_000)
+        # The player's buffer_capacity holds ~48s of Opus, so nothing holds
+        # the chunks back: each leaves as it is committed.
+        ahead_s = (last_us - time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) // 1000) / 1e6
+        print(f"   committed {k / RATE:.0f}s; the last chunk is due {ahead_s:.1f}s from now")
+        if ahead_s < 17:
+            raise Fail(f"the server got only {ahead_s:.1f}s ahead; the scenario needs over 16.78s")
+        await asyncio.sleep(24)
+        st.stop()
+        if any("decode:" in e.get("line", "") for e in client.events[n0:]):
+            raise Fail("the player logged a decode error")
+        periods = client.periods(n0)
+        late = periods[len(periods) * 4 // 5:-20]  # the last ~4s, all of it sent > 16.78s ahead
+        if len(late) < 60:
+            raise Fail(f"only {len(late)} late periods played ({len(periods)} in all)")
+        db = 10 * math.log10(statistics.mean(p["rms"] for p in late) / (amp * amp / 4))
+        print(f"   last {len(late)} periods: level {db:+.2f} dB from expected")
+        if abs(db) > 1:
+            raise Fail(f"audio sent far ahead plays {db:+.2f} dB from the tones: the payload was misread")
+    finally:
+        await client.stop()
+        await server.close()
+
+
 async def main() -> int:
     logging.basicConfig(level=logging.WARNING)
+    print(f"   strict server: {bool(STRICT)}")
+    nc = NonCompliant()
+    logging.getLogger("aiosendspin").addHandler(nc)
     failed = 0
-    for sc in (scenario_pair_and_play, scenario_unpaired, scenario_live_buffer, scenario_opus):
+    for sc in (scenario_pair_and_play, scenario_unpaired, scenario_live_buffer, scenario_opus,
+               scenario_opus_far_ahead):
         try:
             await sc()
             print("   PASS")
         except Fail as e:
             failed += 1
             print(f"   FAIL: {e}")
+    if nc.seen:
+        failed += 1
+        print("== FAIL: aiosendspin flagged the device as non-compliant:")
+        for m in sorted(set(nc.seen)):
+            print(f"   {m}")
     return failed
 
 
