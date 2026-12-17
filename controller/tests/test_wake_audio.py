@@ -79,44 +79,49 @@ def test_request_fields_only_for_verifiable_session_wakes(missing):
                               wake_word_probability=.91, wake_word_probability_cutoff=.5)
 
 
-def test_verification_stream_preserves_all_held_frames_with_gate(monkeypatch):
+def test_verification_stream_sends_quiet_lead_before_waiting_for_more_audio(monkeypatch):
     async def run():
         sat = satellite()
         sat._wake_audio_turn = True
         sat._transport = SimpleNamespace(is_closing=lambda: False)
         sent = []
-        sat._send_one = sent.append
+        first_sent = asyncio.Event()
+        def send(message):
+            sent.append(message)
+            if isinstance(message, pb.VoiceAssistantAudio) and message.data:
+                first_sent.set()
+        sat._send_one = send
         dev = SimpleNamespace(voice_queue=asyncio.Queue(maxsize=256),
                               cancel_event=asyncio.Event(), ns_asr=True,
                               noise_floor=.003, beam_lock=AsyncMock())
-        router = em_listen.SessionRouter()
-        frames = [(1000 + i).to_bytes(2, "little") * 1280 for i in range(38)]
-        for i, frame in enumerate(frames):
-            router.frame(7, frame, 1.0)
-        for frame in router.open(7, 1.1): dev.voice_queue.put_nowait(frame)
-        dev.voice_queue.put_nowait(esphome.VAD_SENTINEL_END)
-        # Open after 1.52s: beyond the ordinary gate's release lead. Until
-        # then no audio may escape; opening must release the session's start.
-        scored = []
-        def prob(frame):
-            scored.append(frame)
-            if len(scored) <= 19:
-                assert not sent
-                return 0.03
-            return 0.9
-        new_turn = Mock(return_value=SimpleNamespace(prob=prob))
+        # Silence must reach the verifier without waiting for subsequent speech
+        # or the device's end sentinel. A local gate would hold this forever.
+        first = bytes(2560)
+        dev.voice_queue.put_nowait(first)
+        new_turn = Mock(return_value=SimpleNamespace(prob=lambda _: 0.02))
         monkeypatch.setattr(em_speechgate, "new_turn", new_turn)
-        denoiser = Mock(side_effect=AssertionError("ns"))
+        denoiser = Mock(side_effect=AssertionError("verification must bypass NS"))
         monkeypatch.setattr(em_ns, "available", lambda: True)
         monkeypatch.setattr(em_ns, "StreamingDenoiser", denoiser)
-        await sat._stream_mic_audio(dev, preroll_discard=0)
-        audio = b"".join(m.data for m in sent if isinstance(m, pb.VoiceAssistantAudio))
-        new_turn.assert_called_once_with()
-        denoiser.assert_not_called()
-        assert scored == frames
-        assert audio.startswith(frames[0])
-        assert audio == b"".join(frames)
-        assert dev.beam_lock.await_count == 2  # early lock, then gate opens
+        stream = asyncio.create_task(sat._stream_mic_audio(dev, preroll_discard=0))
+        try:
+            await asyncio.wait_for(first_sent.wait(), timeout=1)
+            audio = b"".join(m.data for m in sent if isinstance(m, pb.VoiceAssistantAudio))
+            assert audio == first
+            assert not stream.done()
+            tail = [i.to_bytes(2, "little") * 1280 for i in range(1, 39)]
+            for frame in tail:
+                dev.voice_queue.put_nowait(frame)
+            dev.voice_queue.put_nowait(esphome.VAD_SENTINEL_END)
+            await asyncio.wait_for(stream, timeout=1)
+            audio = b"".join(m.data for m in sent if isinstance(m, pb.VoiceAssistantAudio))
+            assert audio == first + b"".join(tail)
+            assert sent[-1].end
+            new_turn.assert_not_called()
+            denoiser.assert_not_called()
+        finally:
+            stream.cancel()
+            await asyncio.gather(stream, return_exceptions=True)
     asyncio.run(run())
 
 
