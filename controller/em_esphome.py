@@ -1866,11 +1866,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # open, speech_seen comes from the gate rather than the RMS check,
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
-        # HA's verification deadline starts with the run request, before any
-        # audio arrives. Holding even the quiet lead for Silero can starve the
-        # verifier until it times out. Stream verification turns immediately,
-        # byte-for-byte; HA verifies the wake word and endpoints the command.
-        # Other turns retain the speech gate that suppresses false transcripts.
+        # HA's verification deadline starts before audio arrives. Silero can
+        # hold the wake audio past that deadline: stream verification turns
+        # immediately and byte-for-byte; keep the gate for other turns.
         vad = None if self._wake_audio_turn else em_speechgate.new_turn()
         gate = em_speechgate.SpeechGate() if vad is not None else None
         # Whether the early beam lock in the gate branch below has fired

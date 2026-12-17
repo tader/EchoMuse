@@ -33,6 +33,7 @@
 # pinned npm tarball, so the bundle compiled here is the bundle that ships.
 FROM ghcr.io/wilbowes/echomuse-controller@sha256:3df932996b3c9ac6fc583eaf40aba904b9a86bf5e531169515ce49dd0c5216af
 COPY controller/*.py /app/
+COPY controller/esphome/ /app/esphome/
 COPY controller/static/dashboard.jsx controller/static/dashboard.html controller/static/index.html controller/static/favicon.svg /app/static/
 RUN EARCH="$(dpkg --print-architecture)" && case "$EARCH" in amd64) EPKG=linux-x64 ;; arm64) EPKG=linux-arm64 ;; *) echo "unsupported arch: $EARCH" >&2; exit 1 ;; esac \
  && curl -sfL -o /tmp/esbuild.tar.gz "https://registry.npmjs.org/@esbuild/${EPKG}/-/${EPKG}-0.20.2.tgz" \
