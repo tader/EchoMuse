@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.29.0-ea.900 (Early Access)
+
+Updated this fork to upstream main at 12b0038, retaining Home Assistant Voice Support verification and immediate verification-audio delivery. Includes upstream playback-start reporting, wake-asset recovery, setup fixes, and Sendspin improvements.
+
+For the device-side improvements, use this fork’s firmware v2.21.0-ea.900, which preserves wake_audio support. Sendspin with that firmware requires Music Assistant 2.10.7 or later. Existing firmware can continue to use wakeword verification with this controller. No database changes since 2.28.0.
+
+Voice Support approval is still not mandatory: Home Assistant can continue after a verification timeout or unavailable verifier.
+
 ## 2.29.0-ea.2 (Early Access)
 
 **Sendspin music no longer turns to noise 15–30 seconds into a track.** With firmware v2.21.0-ea.1 the Echo misread Music Assistant's Opus audio once it was sent more than about 17 seconds ahead, which Music Assistant does on most tracks (#1376). Pair with firmware v2.21.0-ea.2, which this controller offers, and emOS emos-v0.12. Nothing else has changed since 2.29.0-ea.1.
