@@ -446,7 +446,7 @@ jobs:
           BASE: ghcr.io/wilbowes/echomuse-controller@sha256:3df932996b3c9ac6fc583eaf40aba904b9a86bf5e531169515ce49dd0c5216af
         run: |
           docker pull "$BASE"
-          printf 'FROM %s\nCOPY controller/*.py /app/\n' "$BASE" \
+          printf 'FROM %s\nCOPY controller/*.py /app/\nCOPY controller/esphome/ /app/esphome/\n' "$BASE" \
             > /tmp/ci-overlay.Dockerfile
           docker build -f /tmp/ci-overlay.Dockerfile -t echomuse-controller:ci .
       # Every module, not a hand-picked list: a new file added to the

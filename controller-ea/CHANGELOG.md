@@ -63,6 +63,12 @@ The session now starts where your wake word ended, and an Echo that loses its wa
 
 @danielhernik (#1281), @forming (#1120), @Seyamalam (#1209).
 
+## 2.28.0-ea.901 (Early Access)
+
+Wake word verification audio is now sent to Home Assistant immediately, including quiet audio. The controller no longer waits for its own speech detector before forwarding verification audio, which could cause Voice Support to time out.
+
+Home Assistant can still continue processing when verification times out or is unavailable; this release does not enforce approval before processing.
+
 ## 2.28.0-ea.900 (Early Access)
 
 Fork test release for wake word verification. The Home Assistant app pulls the controller image published by tader/EchoMuse.
